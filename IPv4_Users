@@ -1,0 +1,152 @@
+# Загрузка сборок .NET для работы с графикой и формами Windows Forms
+
+[void] [System.Reflection.Assembly]::LoadWithPartialName("System.Drawing")
+[void] [System.Reflection.Assembly]::LoadWithPartialName("System.Windows.Forms")
+
+# ⚠️ Примечание: LoadWithPartialName устарел, но всё ещё работает в PowerShell для обратной совместимости.
+# В современных версиях .NET рекомендуется использовать Add-Type -AssemblyName, но для PowerShell это допустимо.
+
+# Проверка наличия модуля ActiveDirectory в системе
+if (-not (Get-Module -ListAvailable -Name ActiveDirectory)) {
+    [System.Windows.Forms.MessageBox]::Show("Модуль ActiveDirectory не установлен или недоступен.", "Ошибка", "OK", "Error")
+    exit
+}
+
+# Импортируем модуль ActiveDirectory для работы с AD-командлетами
+Import-Module ActiveDirectory -ErrorAction Stop
+
+# ---------- Основное окно ----------
+$Form = New-Object System.Windows.Forms.Form
+$Form.Size = New-Object System.Drawing.Size(460,350)
+$Form.Text = "IPv4-Адрес"
+$Form.AutoSize = $false
+$Form.MaximizeBox = $false
+$Form.MinimizeBox = $true
+$Form.BackColor = "#0b398a"
+$Form.ShowIcon = $true
+$Form.SizeGripStyle = [System.Windows.Forms.SizeGripStyle]::Hide
+$Form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::Fixed3D
+$Form.WindowState = "Normal"
+$Form.StartPosition = "CenterScreen"
+$Form.Opacity = 1.0
+$Form.TopMost = $false
+
+# ---------- Данные ----------
+$domain = @("domen_1", "domen_2", "domen_3, "domen_4","domen_5")
+
+# ---------- Группа (контейнер для элементов ввода) ----------
+$groupBox = New-Object System.Windows.Forms.GroupBox
+$groupBox.Location = New-Object System.Drawing.Size(10,10)
+$groupBox.Size = New-Object System.Drawing.Size(280,80)
+$groupBox.Text = "DataBase:"
+$Form.Controls.Add($groupBox)
+
+# ---------- Метка "Domain:" ----------
+$FormLabel1 = New-Object System.Windows.Forms.Label
+$FormLabel1.Text = "Domain:"
+$FormLabel1.Location = New-Object System.Drawing.Point(10,25)
+$FormLabel1.ForeColor = "#111212"
+$FormLabel1.Font = "Microsoft Sans Serif,8"
+$FormLabel1.AutoSize = $true
+$groupBox.Controls.Add($FormLabel1)
+
+# ---------- Метка "ФИО:" ----------
+$FormLabel2 = New-Object System.Windows.Forms.Label
+$FormLabel2.Text = "ФИО:"
+$FormLabel2.Location = New-Object System.Drawing.Point(10,47)
+$FormLabel2.ForeColor = "#111212"
+$FormLabel2.Font = "Microsoft Sans Serif,8"
+$FormLabel2.AutoSize = $true
+$groupBox.Controls.Add($FormLabel2)
+
+# ---------- ComboBox для выбора домена ----------
+$comboBox = New-Object System.Windows.Forms.ComboBox
+$comboBox.Location = New-Object System.Drawing.Point(80, 20)
+$comboBox.Size = New-Object System.Drawing.Size(180, 20)
+$comboBox.DropDownStyle = 'DropDownList'
+$comboBox.Items.AddRange($domain)
+$comboBox.SelectedIndex = 0
+$groupBox.Controls.Add($comboBox)
+
+# ---------- Поле ввода ФИО ----------
+$outputBox2 = New-Object System.Windows.Forms.TextBox
+$outputBox2.Location = New-Object System.Drawing.Size(80,42)
+$outputBox2.Size = New-Object System.Drawing.Size(180,20)
+$outputBox2.ReadOnly = $false
+$groupBox.Controls.Add($outputBox2)
+
+# ---------- Поле вывода результатов (многострочное) ----------
+$ListBox = New-Object System.Windows.Forms.TextBox
+$ListBox.Location = New-Object System.Drawing.Size(10,100)
+$ListBox.Size = New-Object System.Drawing.Size(440,195)
+$ListBox.MultiLine = $True
+$ListBox.AcceptsReturn = $true
+$ListBox.ScrollBars = "Vertical"
+$ListBox.AcceptsTab = $true
+$ListBox.WordWrap = $True
+$ListBox.ReadOnly = $True
+$Form.Controls.Add($ListBox)
+
+# ---------- Кнопка "Получить данные" ----------
+$Button = New-Object System.Windows.Forms.Button
+$Button.Location = New-Object System.Drawing.Size(310,15)
+$Button.Size = New-Object System.Drawing.Size(110,80)
+$Button.Text = "Получить данные"
+$Button.BackColor = "#d7f705"
+
+# Обработчик нажатия кнопки
+$Button.Add_Click({
+    $selectedDomain = $comboBox.SelectedItem
+    $fioInput = $outputBox2.Text.Trim()
+
+    if ([string]::IsNullOrWhiteSpace($fioInput)) {
+        $ListBox.Text = "Пожалуйста, введите ФИО для поиска."
+        return
+    }
+
+    $searchPattern = "*$fioInput*"
+
+    try {
+        # Запрашиваем lastLogonTimestamp
+        $users = Get-ADUser -Filter "Name -like '$searchPattern' -or DisplayName -like '$searchPattern'" -Server $selectedDomain -Properties Name, SamAccountName, lastLogonTimestamp
+
+        if ($users.Count -eq 0) {
+            $ListBox.Text = "Пользователь с ФИО '$fioInput' не найден в домене $selectedDomain."
+            return
+        }
+
+        $ListBox.Clear()
+
+        foreach ($user in $users) {
+            # Преобразуем lastLogonTimestamp в читаемую дату
+            if ($user.lastLogonTimestamp) {
+                $lastLogon = [DateTime]::FromFileTime($user.lastLogonTimestamp)
+                $lastLogonStr = $lastLogon.ToString("dd.MM.yyyy HH:mm:ss")
+            } else {
+                $lastLogonStr = "никогда не входил"
+            }
+
+            # Ищем компьютеры по описанию
+            $computers = Get-ADComputer -Filter "Description -like '*$($user.SamAccountName)*' -or Description -like '*$($user.Name)*'" -Server $selectedDomain -Properties Name, IPv4Address
+
+            if ($computers) {
+                foreach ($comp in $computers) {
+                    $compName = "$($comp.Name).$selectedDomain"
+                    $ip = $comp.IPv4Address
+                    if (-not $ip) { $ip = "N/A" }
+                    $ListBox.AppendText("$compName [$ip] (пользователь: $($user.Name), последний вход: $lastLogonStr)`r`n")
+                }
+            } else {
+                $ListBox.AppendText("Пользователь: $($user.Name) | Последний вход: $lastLogonStr | Компьютеры не найдены.`r`n")
+            }
+        }
+    } catch {
+        $ListBox.AppendText("Ошибка: $($_.Exception.Message)`r`n")
+    }
+})
+
+$Form.Controls.Add($Button)
+
+# ---------- Запуск окна ----------
+$Form.Add_Shown({$Form.Activate()})
+[void] $Form.ShowDialog()
